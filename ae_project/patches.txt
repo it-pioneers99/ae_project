@@ -1,0 +1,3 @@
+create_project_monitoring_fields_in_project_doctype
+update_invoice_naming_series
+invoice_naming_series_migration
