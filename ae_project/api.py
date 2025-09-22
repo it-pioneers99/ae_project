@@ -195,3 +195,102 @@ where
 #     else:
 #         frappe.msgprint(msg=_("No Connected stock items found from Sales Order"),indicator="orange",alert=1) 
 #     return data
+
+# Server Script Functions for Deleted Sales Invoice Management
+@frappe.whitelist()
+def get_deleted_sales_invoices_last_day():
+    """Get deleted sales invoices from the last 1 day"""
+    from frappe.utils import now_datetime, add_days
+    
+    # Calculate the timestamp for 24 hours ago
+    time_threshold = add_days(now_datetime(), -1)
+    
+    # Fetch deleted Sales Invoices from the Deleted Document list
+    deleted_invoices = frappe.get_all(
+        "Deleted Document",
+        filters={
+            "deleted_doctype": "Sales Invoice",
+            "deletion_time": [">=", time_threshold]
+        },
+        fields=["name", "data", "deletion_time", "deleted_by"],
+        order_by="deletion_time desc"
+    )
+    
+    return deleted_invoices
+
+@frappe.whitelist()
+def restore_deleted_sales_invoices():
+    """Restore all deleted sales invoices from the last 1 day"""
+    from frappe.utils import now_datetime, add_days
+    
+    try:
+        # Calculate the timestamp for 24 hours ago
+        time_threshold = add_days(now_datetime(), -1)
+        
+        # Fetch deleted Sales Invoices from the Deleted Document list
+        deleted_invoices = frappe.get_all(
+            "Deleted Document",
+            filters={
+                "deleted_doctype": "Sales Invoice",
+                "deletion_time": [">=", time_threshold]
+            },
+            fields=["name", "data", "deletion_time", "deleted_by"]
+        )
+        
+        restored_count = 0
+        restored_invoices = []
+        
+        for doc in deleted_invoices:
+            try:
+                # Restore each deleted Sales Invoice
+                deleted_doc = frappe.get_doc("Deleted Document", doc.name)
+                restored_doc = deleted_doc.restore()
+                
+                restored_invoices.append({
+                    "original_name": doc.name,
+                    "restored_name": restored_doc.name,
+                    "deletion_time": str(doc.deletion_time),
+                    "deleted_by": doc.deleted_by
+                })
+                restored_count += 1
+                
+            except Exception as e:
+                frappe.log_error(f"Error restoring deleted document {doc.name}: {str(e)}")
+                continue
+        
+        return {
+            "status": "success",
+            "restored_count": restored_count,
+            "restored_invoices": restored_invoices,
+            "message": f"Successfully restored {restored_count} deleted Sales Invoices from the last 24 hours."
+        }
+        
+    except Exception as e:
+        frappe.log_error(f"Error in restore_deleted_sales_invoices: {str(e)}")
+        return {
+            "status": "error",
+            "message": f"Error restoring deleted sales invoices: {str(e)}"
+        }
+
+@frappe.whitelist()
+def restore_specific_deleted_sales_invoice(deleted_doc_name):
+    """Restore a specific deleted sales invoice by its deleted document name"""
+    try:
+        # Get the deleted document
+        deleted_doc = frappe.get_doc("Deleted Document", deleted_doc_name)
+        
+        # Restore the document
+        restored_doc = deleted_doc.restore()
+        
+        return {
+            "status": "success",
+            "restored_name": restored_doc.name,
+            "message": f"Successfully restored Sales Invoice: {restored_doc.name}"
+        }
+        
+    except Exception as e:
+        frappe.log_error(f"Error restoring deleted document {deleted_doc_name}: {str(e)}")
+        return {
+            "status": "error",
+            "message": f"Error restoring deleted sales invoice: {str(e)}"
+        }
