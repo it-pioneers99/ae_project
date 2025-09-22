@@ -4,7 +4,12 @@ frappe.ui.form.on("Project", {
 			frm.add_custom_button(__("Material Request"), function() {
                 choose_items_and_create_material_request(frm)
 			}, __("<b>Create</b>"));
-		}        
+		}
+		
+		// Add button for deleted sales invoices management
+		frm.add_custom_button(__("Deleted Sales Invoices"), function() {
+            show_deleted_sales_invoices_dialog(frm)
+		}, __("<b>Manage</b>"));
     },    
     custom_fetch_items_from_sales_order(frm) {
         frappe.call('ae_project.api.fetch_items_from_sales_order', {
@@ -108,3 +113,189 @@ function choose_items_and_create_material_request(frm) {
     });   
     dialog.show();  
 }
+
+function show_deleted_sales_invoices_dialog(frm) {
+    // Fetch deleted sales invoices from the last day
+    frappe.call({
+        method: 'ae_project.api.get_deleted_sales_invoices_last_day',
+        callback: function(r) {
+            if (r.message) {
+                display_deleted_invoices_dialog(r.message);
+            }
+        }
+    });
+}
+
+function display_deleted_invoices_dialog(data) {
+    const deleted_invoices = data.deleted_invoices || [];
+    
+    // Create table fields for the dialog
+    const table_fields = [
+        {
+            fieldtype: "Check",
+            fieldname: "select",
+            label: __("Select"),
+            in_list_view: 1,
+            columns: 1
+        },
+        {
+            fieldtype: "Link",
+            fieldname: "name",
+            options: "Sales Invoice",
+            label: __("Invoice"),
+            read_only: 1,
+            in_list_view: 1,
+            columns: 2
+        },
+        {
+            fieldtype: "Link",
+            fieldname: "customer",
+            options: "Customer",
+            label: __("Customer"),
+            read_only: 1,
+            in_list_view: 1,
+            columns: 2
+        },
+        {
+            fieldtype: "Date",
+            fieldname: "posting_date",
+            label: __("Posting Date"),
+            read_only: 1,
+            in_list_view: 1,
+            columns: 2
+        },
+        {
+            fieldtype: "Currency",
+            fieldname: "grand_total",
+            label: __("Grand Total"),
+            read_only: 1,
+            in_list_view: 1,
+            columns: 2
+        },
+        {
+            fieldtype: "Data",
+            fieldname: "status",
+            label: __("Status"),
+            read_only: 1,
+            in_list_view: 1,
+            columns: 1
+        }
+    ];
+    
+    // Add select field to each invoice
+    const invoice_data = deleted_invoices.map(invoice => ({
+        ...invoice,
+        select: 0
+    }));
+    
+    const dialog = new frappe.ui.Dialog({
+        title: __("Deleted Sales Invoices (Last 1 Day)"),
+        size: 'large',
+        fields: [
+            {
+                fieldname: "info",
+                fieldtype: "HTML",
+                options: `<div class="alert alert-info">
+                    <strong>Found ${deleted_invoices.length} deleted sales invoices</strong><br>
+                    Date Range: ${data.date_range}
+                </div>`
+            },
+            {
+                fieldname: "invoices_table",
+                fieldtype: "Table",
+                cannot_add_rows: true,
+                cannot_delete_rows: true,
+                in_place_edit: false,
+                data: invoice_data,
+                fields: table_fields
+            }
+        ],
+        primary_action: function() {
+            restore_selected_invoices(dialog);
+        },
+        primary_action_label: __('Restore Selected'),
+        secondary_action: function() {
+            select_all_invoices(dialog);
+        },
+        secondary_action_label: __('Select All')
+    });
+    
+    dialog.show();
+}
+
+function select_all_invoices(dialog) {
+    const table = dialog.fields_dict.invoices_table;
+    const all_selected = table.data.every(row => row.select);
+    
+    table.data.forEach(row => {
+        row.select = !all_selected;
+    });
+    
+    table.refresh();
+}
+
+function restore_selected_invoices(dialog) {
+    const table = dialog.fields_dict.invoices_table;
+    const selected_invoices = table.data.filter(row => row.select);
+    
+    if (selected_invoices.length === 0) {
+        frappe.msgprint(__("Please select at least one invoice to restore."), __("No Selection"));
+        return;
+    }
+    
+    const invoice_names = selected_invoices.map(row => row.name);
+    
+    // Confirm before restoring
+    frappe.confirm(
+        __("Are you sure you want to restore {0} selected sales invoices?", [selected_invoices.length]),
+        function() {
+            // Show progress
+            frappe.show_alert({
+                message: __("Restoring invoices..."),
+                indicator: 'blue'
+            });
+            
+            // Call the restore function
+            frappe.call({
+                method: 'ae_project.api.restore_multiple_deleted_sales_invoices',
+                args: {
+                    invoice_names: invoice_names
+                },
+                callback: function(r) {
+                    if (r.message) {
+                        const result = r.message;
+                        
+                        if (result.success_count > 0) {
+                            frappe.show_alert({
+                                message: __("{0} invoices restored successfully", [result.success_count]),
+                                indicator: 'green'
+                            });
+                            
+                            // Refresh the current form if it's a Sales Invoice
+                            if (frappe.get_route()[0] === 'Form' && frappe.get_route()[1] === 'Sales Invoice') {
+                                frappe.set_route('List', 'Sales Invoice');
+                            }
+                        }
+                        
+                        if (result.success_count < result.total_count) {
+                            frappe.msgprint(__("Some invoices could not be restored. Please check the logs for details."), __("Partial Success"));
+                        }
+                        
+                        // Close the dialog
+                        dialog.hide();
+                    }
+                }
+            });
+        }
+    );
+}
+
+// Sales Invoice form events
+frappe.ui.form.on("Sales Invoice", {
+    refresh: function(frm) {
+        // Add button for deleted sales invoices management
+        frm.add_custom_button(__("Deleted Sales Invoices"), function() {
+            show_deleted_sales_invoices_dialog(frm)
+        }, __("<b>Manage</b>"));
+    }
+})

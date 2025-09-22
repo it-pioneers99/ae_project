@@ -195,3 +195,96 @@ where
 #     else:
 #         frappe.msgprint(msg=_("No Connected stock items found from Sales Order"),indicator="orange",alert=1) 
 #     return data
+
+@frappe.whitelist()
+def get_deleted_sales_invoices_last_day():
+    """
+    Retrieve deleted sales invoices from the last 1 day
+    """
+    from frappe.utils import add_days, nowdate
+    
+    # Get date from 1 day ago
+    one_day_ago = add_days(nowdate(), -1)
+    
+    # Query deleted sales invoices from the last 1 day
+    deleted_invoices = frappe.db.sql("""
+        SELECT 
+            name,
+            customer,
+            posting_date,
+            grand_total,
+            status,
+            creation,
+            modified
+        FROM `tabSales Invoice` 
+        WHERE docstatus = 2 
+        AND DATE(modified) >= %s
+        ORDER BY modified DESC
+    """, (one_day_ago,), as_dict=True)
+    
+    return {
+        "deleted_invoices": deleted_invoices,
+        "count": len(deleted_invoices),
+        "date_range": f"From {one_day_ago} to {nowdate()}"
+    }
+
+@frappe.whitelist()
+def restore_deleted_sales_invoice(invoice_name):
+    """
+    Restore a deleted sales invoice by changing its docstatus back to 1 (Submitted)
+    """
+    try:
+        # Check if the invoice exists and is deleted
+        invoice = frappe.get_doc("Sales Invoice", invoice_name)
+        
+        if invoice.docstatus != 2:
+            return {
+                "success": False,
+                "message": f"Sales Invoice {invoice_name} is not deleted (docstatus: {invoice.docstatus})"
+            }
+        
+        # Change docstatus back to 1 (Submitted)
+        invoice.docstatus = 1
+        invoice.save(ignore_permissions=True)
+        frappe.db.commit()
+        
+        return {
+            "success": True,
+            "message": f"Sales Invoice {invoice_name} has been successfully restored"
+        }
+        
+    except Exception as e:
+        frappe.log_error(f"Error restoring Sales Invoice {invoice_name}: {str(e)}")
+        return {
+            "success": False,
+            "message": f"Error restoring Sales Invoice {invoice_name}: {str(e)}"
+        }
+
+@frappe.whitelist()
+def restore_multiple_deleted_sales_invoices(invoice_names):
+    """
+    Restore multiple deleted sales invoices
+    """
+    import json
+    
+    if isinstance(invoice_names, str):
+        invoice_names = json.loads(invoice_names)
+    
+    results = []
+    success_count = 0
+    
+    for invoice_name in invoice_names:
+        result = restore_deleted_sales_invoice(invoice_name)
+        results.append({
+            "invoice": invoice_name,
+            "result": result
+        })
+        if result["success"]:
+            success_count += 1
+    
+    return {
+        "results": results,
+        "success_count": success_count,
+        "total_count": len(invoice_names),
+        "message": f"Successfully restored {success_count} out of {len(invoice_names)} invoices"
+    }
